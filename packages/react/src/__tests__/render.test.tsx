@@ -28,12 +28,23 @@ if (!slot.__hotRenderer) {
   slot.__hotRenderer = new TestRenderer()
 }
 const renderer = slot.__hotRenderer
-render(React.createElement("text", null, ${JSON.stringify(label)}), { renderer })
+render(
+  React.createElement(
+    "div",
+    {
+      style: { width: 200, height: 200 },
+      onClick: () => console.log("HOT_CLICK", ${JSON.stringify(label)}),
+    },
+    React.createElement("text", null, ${JSON.stringify(label)})
+  ),
+  { renderer }
+)
 renderer.flush()
 console.log("HOT_EVAL", slot.__hotEvals)
 console.log("HOT_LABEL", ${JSON.stringify(label)})
 console.log("HOT_TEXT", JSON.stringify(renderer.getAllText()))
 console.log("HOT_SAME_RENDERER", renderer === slot.__hotRenderer)
+renderer.nativeSimulateClick(10, 10)
 setInterval(() => {}, 1 << 30)
 `
 }
@@ -166,13 +177,17 @@ describeNative("render()", () => {
       await output.wait("HOT_LABEL hello", 15_000)
       await output.wait('HOT_TEXT ["hello"]', 1000)
       await output.wait("HOT_SAME_RENDERER true", 1000)
+      await output.wait("HOT_CLICK hello", 1000)
       await new Promise((resolve) => setTimeout(resolve, 300))
 
       writeFileSync(file, hotAppSource("world"))
 
+      // The event closure created before the reload must reach the handlers
+      // registered by the remounted root, or every click after a save is dead.
       await output.wait("HOT_LABEL world", 15_000)
       await output.wait('HOT_TEXT ["world"]', 1000)
       await output.wait("HOT_SAME_RENDERER true", 1000)
+      await output.wait("HOT_CLICK world", 1000)
     } finally {
       child.kill("SIGTERM")
       try {
