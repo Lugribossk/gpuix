@@ -39,6 +39,9 @@ describeNative('chat example', () => {
         await composer.fill('hello gpuix')
         await composer.press('enter')
         await app.getByText('hello gpuix').waitFor()
+
+        await app.getByTestId('sidebar-collapse').click()
+        await app.getByTestId('sidebar-expand').waitFor()
       } finally {
         await app.close()
       }
