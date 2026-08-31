@@ -11,6 +11,9 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+# `<img src="data:...;base64,...">`, the only way JS hands image bytes across
+# the JSON batch protocol.
+base64 = "0.22"
 serde_json = { version = "1", features = ["raw_value"] }
 anyhow = "1"
 csscolorparser = "0.8.3"

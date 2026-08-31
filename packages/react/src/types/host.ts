@@ -481,6 +481,8 @@ export type VirtualListProps =
 
 // Props for native <img> rendering.
 export interface ImgProps extends Props {
+  /** Local filesystem path, or a `data:image/...` URL for in-memory bytes
+   * (e.g. `data:image/png;base64,` + Buffer.from(bytes).toString("base64")). */
   src?: string
   objectFit?: "fill" | "contain" | "cover" | "scaleDown" | "none"
   alt?: string

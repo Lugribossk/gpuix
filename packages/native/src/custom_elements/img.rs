@@ -68,7 +68,32 @@ impl ImgObjectFit {
 #[derive(Debug, Clone, Default)]
 pub struct ImgElement {
     src: String,
+    /// Set when `src` is a `data:` URL. Decoded once in `set_prop`, not per
+    /// frame; GPUI caches the rasterized frames by the image's content hash.
+    image: Option<std::sync::Arc<gpui::Image>>,
     object_fit: ImgObjectFit,
+}
+
+/// Parse a `data:` URL into an image GPUI can decode in-memory.
+///
+/// Returns `None` for non-data src values (treated as file paths) and for
+/// data URLs with an unsupported mime type or invalid base64. In both cases
+/// the caller falls through to the path-based source, so a bad data URL
+/// surfaces as the ordinary "img: load failed" fallback.
+fn image_from_data_url(src: &str) -> Option<gpui::Image> {
+    let payload = src.strip_prefix("data:")?;
+    let (meta, data) = payload.split_once(',')?;
+    let mut params = meta.split(';');
+    let format = gpui::ImageFormat::from_mime_type(params.next().unwrap_or(""))?;
+    let bytes = if params.any(|param| param == "base64") {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD
+            .decode(data.trim())
+            .ok()?
+    } else {
+        percent_decode(data)
+    };
+    Some(gpui::Image::from_bytes(format, bytes))
 }
 
 impl CustomElement for ImgElement {
@@ -101,12 +126,15 @@ impl CustomElement for ImgElement {
                 .into_any_element();
         }
 
-        let src_path = std::path::PathBuf::from(self.src.clone());
+        let source: gpui::ImageSource = match &self.image {
+            Some(image) => image.clone().into(),
+            None => std::path::PathBuf::from(self.src.clone()).into(),
+        };
         // The id is what makes gpui's `ImgState` persist. Without it `Img` has no
         // `GlobalElementId`, so the animated-GIF frame index and the delayed
         // loading state are rebuilt from scratch on every frame and an animation
         // never advances past frame zero.
-        let mut el = gpui::img(src_path)
+        let mut el = gpui::img(source)
             .object_fit(self.object_fit.as_gpui())
             .with_fallback(|| {
                 gpui::div()
@@ -132,7 +160,10 @@ impl CustomElement for ImgElement {
 
     fn set_prop(&mut self, key: &str, value: serde_json::Value) {
         match key {
-            "src" => self.src = value.as_str().unwrap_or("").to_string(),
+            "src" => {
+                self.src = value.as_str().unwrap_or("").to_string();
+                self.image = image_from_data_url(&self.src).map(std::sync::Arc::new);
+            }
             "objectFit" => {
                 self.object_fit = value
                     .as_str()
@@ -152,6 +183,39 @@ impl CustomElement for ImgElement {
     }
 
     fn destroy(&mut self) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::image_from_data_url;
+
+    // A 1x1 red PNG.
+    const PNG_DATA_URL: &str = "data:image/png;base64,\
+        iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842\
+        iQAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn decodes_a_base64_png_data_url() {
+        let image = image_from_data_url(PNG_DATA_URL).expect("valid data URL");
+        assert_eq!(image.format, gpui::ImageFormat::Png);
+        assert_eq!(&image.bytes[..4], b"\x89PNG");
+    }
+
+    #[test]
+    fn decodes_a_percent_encoded_svg_data_url() {
+        let image = image_from_data_url("data:image/svg+xml,%3Csvg%3E%3C/svg%3E")
+            .expect("valid data URL");
+        assert_eq!(image.format, gpui::ImageFormat::Svg);
+        assert_eq!(image.bytes, b"<svg></svg>");
+    }
+
+    #[test]
+    fn rejects_paths_and_malformed_data_urls() {
+        assert!(image_from_data_url("/tmp/picture.png").is_none());
+        assert!(image_from_data_url("data:image/png;base64").is_none()); // no comma
+        assert!(image_from_data_url("data:text/plain;base64,aGk=").is_none());
+        assert!(image_from_data_url("data:image/png;base64,not!!base64").is_none());
+    }
 }
 
 #[derive(Debug, Clone, Default)]
